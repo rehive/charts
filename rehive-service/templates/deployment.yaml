@@ -59,7 +59,7 @@ spec:
       {{- end }}
       containers:
       - name: webapp
-        image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+        image: {{ include "rehive-service.image" . | quote }}
         imagePullPolicy: {{ .Values.image.pullPolicy }}
         {{- with .Values.containerSecurityContext }}
         securityContext:
@@ -79,20 +79,7 @@ spec:
           {{- end }}
         lifecycle:
           {{- toYaml .Values.deployment.lifecycle | nindent 12 }}
-        env:
-        {{- if .Values.gcloudCredentials.enabled }}
-          - name: GOOGLE_APPLICATION_CREDENTIALS
-            value: "/etc/credentials/{{ .Values.gcloudCredentials.kubernetesSecret }}.json"
-        {{- end }}
-          - name: VERSION
-            value: "{{ .Values.image.tag }}"
-          {{ include "rehive-service.plugins" . | nindent 10 }}
-          {{- include "rehive-service.env" . | nindent 10 }}
-        {{- if .Values.envFromSecret.enabled }}
-        envFrom:
-          - secretRef:
-              name: {{ .Values.envFromSecret.name | default (include "rehive-service.fullname" .) }}
-        {{- end }}
+        {{- include "rehive-service.containerEnv" . | nindent 8 }}
         {{- with .Values.service.startupProbe }}
         startupProbe:
           {{- toYaml . | nindent 10 }}

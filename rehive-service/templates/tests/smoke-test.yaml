@@ -1,0 +1,57 @@
+{{- if .Values.smokeTest.enabled }}
+{{- $smoke := .Values.smokeTest }}
+{{- if not $smoke.paths }}{{ fail "smokeTest.paths must list at least one path" }}{{ end }}
+{{- range $smoke.paths }}
+{{- if not (hasPrefix "/" .) }}{{ fail (printf "smokeTest.paths: %q must start with /" .) }}{{ end }}
+{{- end }}
+{{- $base := printf "http://%s:%v" (include "rehive-service.fullname" .) .Values.service.externalPort }}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "rehive-service.fullname" . }}-smoke-test
+  labels:
+    {{ include "rehive-service.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ include "rehive-service.fullname" . }}
+    app.kubernetes.io/component: smoke-test
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+  - name: smoke-test
+    image: {{ $smoke.image | quote }}
+    imagePullPolicy: IfNotPresent
+    securityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop: [ALL]
+    command:
+    - /bin/sh
+    - -c
+    - |
+      # GET each URL; any status outside 200-399 (or no response) fails.
+      fail=0
+      for url in "$@"; do
+        code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time {{ $smoke.timeoutSeconds }} "$url") || code=000
+        echo "$code $url"
+        case "$code" in 2??|3??) ;; *) fail=1 ;; esac
+      done
+      exit "$fail"
+    - smoke-test
+    {{- range $smoke.paths }}
+    - {{ printf "%s%s" $base . | quote }}
+    {{- end }}
+    {{- with $smoke.resources }}
+    resources:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+{{- end }}

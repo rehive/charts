@@ -15,6 +15,14 @@ deployment:
     preStop:
       exec:
         command: ["/bin/sh", "-c", "echo 'Pre-stop sleep initiated' > /proc/1/fd/1 && sleep 10"]
+  # Rollout strategy of the web Deployment. Services deployed by Flux should
+  # set maxUnavailable: 0, maxSurge: 1 so the old pods keep serving until the
+  # new ones are ready (and a failed rollout never takes capacity away):
+  #   strategy:
+  #     type: RollingUpdate
+  #     rollingUpdate:
+  #       maxUnavailable: 0
+  #       maxSurge: 1
   strategy:
     type: RollingUpdate
     rollingUpdate:
@@ -82,6 +90,34 @@ secretManager:
   loaderPath: /opt/rehive/bin/with-secrets
   # Oldest rdeploy whose manage/shell understands this setup.
   minRdeploy: 0.5.0
+
+# Database migrations as a Helm hook Job (pre-upgrade, post-install). The pod
+# runs the web image with the web pod's ServiceAccount, env, envFrom, volumes
+# and with-secrets loader. A failed Job fails the release, so Flux rolls back
+# before the new web pods start. See the README, "Migrations".
+migrations:
+  enabled: false
+  command: ["python", "manage.py", "migrate", "--noinput"]
+  # Keep under the deploy timeout (Flux: 5 minutes).
+  activeDeadlineSeconds: 240
+  # Defaults to deployment.resources when empty.
+  resources: {}
+
+# Smoke test run by `helm test` (Flux: spec.test.enable). A curl pod GETs each
+# path on the release's Service and fails on anything but a 2xx or 3xx.
+smokeTest:
+  enabled: false
+  paths: ["/healthz/"]
+  # curlimages/curl 8.23.0, pinned by digest.
+  image: curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
+  # Per request (curl --max-time).
+  timeoutSeconds: 10
+  resources:
+    requests:
+      cpu: 10m
+      memory: 16Mi
+    limits:
+      memory: 32Mi
 
 vendor:
   name: gcp

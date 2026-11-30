@@ -1,9 +1,6 @@
 {{- $labels := include "rehive-service.labels" . }}
-{{- $plugins := include "rehive-service.plugins" . }}
 {{- $serviceName := include "rehive-service.fullname" . }}
 {{- $serviceAccountName := include "rehive-service.serviceAccountName" . }}
-{{- $gcloudCredentials := .Values.gcloudCredentials }}
-{{- $envFromSecret := .Values.envFromSecret }}
 {{- $podSecurityContext := .Values.podSecurityContext }}
 {{- $containerSecurityContext := .Values.containerSecurityContext }}
 {{- $releaseName := .Release.Name }}
@@ -12,7 +9,7 @@
 {{- $tag := .Values.image.tag }}
 {{- $vendorName := .Values.vendor.name }}
 {{- $imagePullSecret := .Values.imagePullSecrets | default dict }}
-{{- $env := include "rehive-service.env" . }}
+{{- $containerEnv := include "rehive-service.containerEnv" . }}
 {{- $volumeMounts := include "rehive-service.volumeMounts" . }}
 {{- $volumes := include "rehive-service.volumes" . }}
 {{- if .Values.workers.enabled }}
@@ -93,20 +90,7 @@ spec:
         lifecycle:
           {{- toYaml . | nindent 10 }}
         {{- end }}
-        env:
-        {{- if $gcloudCredentials.enabled }}
-          - name: GOOGLE_APPLICATION_CREDENTIALS
-            value: "/etc/credentials/{{ $gcloudCredentials.kubernetesSecret }}.json"
-        {{- end }}
-          - name: VERSION
-            value: "{{ $tag }}"
-          {{ $plugins | nindent 10 }}
-          {{- $env | nindent 10 }}
-        {{- if $envFromSecret.enabled }}
-        envFrom:
-          - secretRef:
-              name: {{ $envFromSecret.name | default $serviceName }}
-        {{- end }}
+        {{- $containerEnv | nindent 8 }}
         resources:
           {{ toYaml $worker.resources | nindent 10 }}
         {{- with $volumeMounts }}
