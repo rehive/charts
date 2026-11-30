@@ -1,5 +1,5 @@
-# Exercises the Flux features (migrations hook Job, helm test smoke test,
-# zero-downtime web rollout) on top of secretManager, workers, env, plugins,
+# Exercises the Flux features (migrations hook Job, zero-downtime web
+# rollout) on top of secretManager, workers, env, plugins,
 # an existing node selector and gcloud credentials. Used by `helm lint` /
 # `helm template`.
 deployment:
@@ -39,9 +39,6 @@ envFromSecret:
   enabled: false
 migrations:
   enabled: true
-smokeTest:
-  enabled: true
-  paths: [/healthz/, /readiness/]
 workers:
   enabled: true
   deployments:

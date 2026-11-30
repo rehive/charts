@@ -9,8 +9,7 @@ Backward compatible: with the new values left at their defaults, the chart rende
 
 ### Added
 - `migrations` (disabled by default): runs the migration command in a Job as a Helm hook (`pre-upgrade,post-install`, `backoffLimit: 0`, `activeDeadlineSeconds: 240`). The pod uses the web pod's image, ServiceAccount, scheduling, security contexts, env, envFrom, volumes and `with-secrets` loader. See the README for the pre-upgrade caveats.
-- `smokeTest` (disabled by default): a `helm test` Pod that requests each of `smokeTest.paths` on the release's Service with a digest-pinned curl image and fails on any status outside 2xx/3xx. Non-root, read-only root filesystem, no capabilities, no ServiceAccount token. Scheduled like the web pods, retries each request, and has a time limit (`smokeTest.activeDeadlineSeconds`).
-- Hook object names (`-migrations`, `-smoke-test`) cut the release name to 52 characters, so they stay valid names at Helm's 53-character release limit.
+- The migration Job's name cuts the release name to 52 characters before `-migrations`, so it stays a valid name at Helm's 53-character release limit.
 - README section "Deploying with Flux", including the recommended `deployment.strategy` (`maxUnavailable: 0`, `maxSurge: 1`). The default strategy is unchanged.
 - `tests/rehive-service/flux-values.yaml`.
 

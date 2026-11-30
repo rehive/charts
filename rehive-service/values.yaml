@@ -103,24 +103,6 @@ migrations:
   # Defaults to deployment.resources when empty.
   resources: {}
 
-# Smoke test run by `helm test` (Flux: spec.test.enable). A curl pod GETs each
-# path on the release's Service and fails on anything but a 2xx or 3xx.
-smokeTest:
-  enabled: false
-  paths: ["/healthz/"]
-  # curlimages/curl 8.23.0, pinned by digest.
-  image: curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
-  # Per request (curl --max-time).
-  timeoutSeconds: 10
-  # The whole test pod, retries included, must finish within this.
-  activeDeadlineSeconds: 120
-  resources:
-    requests:
-      cpu: 10m
-      memory: 16Mi
-    limits:
-      memory: 32Mi
-
 vendor:
   name: gcp
   # for azure install use
