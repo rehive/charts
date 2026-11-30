@@ -4,7 +4,7 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: {{ include "rehive-service.fullname" . }}-migrations
+  name: {{ include "rehive-service.hookName" (dict "root" . "suffix" "migrations") }}
   labels:
     {{ include "rehive-service.labels" . | nindent 4 }}
     app.kubernetes.io/name: {{ include "rehive-service.fullname" . }}

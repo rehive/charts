@@ -81,8 +81,9 @@ The following table lists the configurable parameters of the rehive-service char
 | `migrations.resources` | Resources of the migration container; empty uses `deployment.resources` | `{}` |
 | `smokeTest.enabled` | Render a `helm test` Pod that GETs each path on the release's Service (see "Smoke test") | `false` |
 | `smokeTest.paths` | Paths to request, each starting with `/` | `["/healthz/"]` |
-| `smokeTest.image` | curl image, pinned by digest | `curlimages/curl:8.23.0@sha256:3fb7e13e…` |
-| `smokeTest.timeoutSeconds` | Per-request timeout (`curl --max-time`) | `10` |
+| `smokeTest.image` | curl image, pinned by digest. Point it at a mirror in your own registry to avoid pulling from Docker Hub | `curlimages/curl:8.23.0@sha256:3fb7e13e…` |
+| `smokeTest.timeoutSeconds` | Per-request timeout (`curl --max-time`); each request is retried 3 times | `10` |
+| `smokeTest.activeDeadlineSeconds` | Time limit for the whole test Pod | `120` |
 | `smokeTest.resources` | Resources of the smoke test container | 10m CPU / 16Mi request, 32Mi limit |
 | `serviceAccount.create` | Create a ServiceAccount for the pods | `true` |
 | `serviceAccount.name` | ServiceAccount name. Defaults to the release name when empty; with `create: false` and no name, pods use the namespace `default` account | `""` |
@@ -168,7 +169,7 @@ Caveats:
 
 ### Smoke test
 
-With `smokeTest.enabled`, `helm test` (Flux: `spec.test.enable: true`) starts a Pod `<release>-smoke-test` that GETs `http://<release>:<service.externalPort><path>` for each of `smokeTest.paths` and fails on anything but a 2xx or 3xx (redirects aren't followed). It runs as a non-root user with a read-only root filesystem, no capabilities and no ServiceAccount token. The request's `Host` is the Service name, so it must be allowed by the service (Django's `ALLOWED_HOSTS`), and the paths should not need authentication.
+With `smokeTest.enabled`, `helm test` (Flux: `spec.test.enable: true`) starts a Pod `<release>-smoke-test` that GETs `http://<release>:<service.externalPort><path>` for each of `smokeTest.paths` and fails on anything but a 2xx or 3xx (redirects aren't followed), after up to 3 retries per request. It is scheduled like the web pods (`deployment.nodeSelector`, `deployment.tolerations`, `imagePullSecrets`), without the Workload Identity node label since it has no Google identity. It runs as a non-root user with a read-only root filesystem, no capabilities and no ServiceAccount token. The request's `Host` is the Service name, so it must be allowed by the service (Django's `ALLOWED_HOSTS`), and the paths should not need authentication.
 
 ## Compatibility check
 

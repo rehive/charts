@@ -16,6 +16,15 @@ If release name contains chart name it will be used as a full name.
 {{- end -}}
 
 {{/*
+Name for a hook object: the fullname cut to 52 characters plus "-<suffix>"
+(at most 11), so it stays a valid name and job-name label (63).
+Call with (dict "root" $ "suffix" "migrations").
+*/}}
+{{- define "rehive-service.hookName" -}}
+{{- printf "%s-%s" (include "rehive-service.fullname" .root | trunc 52 | trimSuffix "-") .suffix -}}
+{{- end -}}
+
+{{/*
 Create chart name and version as used by the chart label.
 */}}
 {{- define "rehive-service.chart" -}}
