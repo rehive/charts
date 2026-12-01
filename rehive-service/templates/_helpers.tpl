@@ -16,6 +16,15 @@ If release name contains chart name it will be used as a full name.
 {{- end -}}
 
 {{/*
+Name for a hook object: the fullname cut to 52 characters plus "-<suffix>"
+(at most 10), so it stays a valid name and job-name label (63).
+Call with (dict "root" $ "suffix" "migrations").
+*/}}
+{{- define "rehive-service.hookName" -}}
+{{- printf "%s-%s" (include "rehive-service.fullname" .root | trunc 52 | trimSuffix "-") .suffix -}}
+{{- end -}}
+
+{{/*
 Create chart name and version as used by the chart label.
 */}}
 {{- define "rehive-service.chart" -}}
@@ -203,5 +212,34 @@ a one-off pod. Empty when Secret Manager is off.
 {{- if .Values.secretManager.enabled }}
 rehive.com/entrypoint: {{ .Values.secretManager.loaderPath | quote }}
 rehive.com/min-rdeploy: {{ .Values.secretManager.minRdeploy | quote }}
+{{- end }}
+{{- end -}}
+
+{{/*
+Image reference of the web, worker and migration containers.
+*/}}
+{{- define "rehive-service.image" -}}
+{{- printf "%s:%s" .Values.image.repository (toString .Values.image.tag) -}}
+{{- end -}}
+
+{{/*
+The env and envFrom of the web, worker and migration containers. Include
+with nindent at the container's key indentation. The odd whitespace keeps
+the web and worker renders identical to 1.4.0.
+*/}}
+{{- define "rehive-service.containerEnv" -}}
+env:
+{{- if .Values.gcloudCredentials.enabled }}
+  - name: GOOGLE_APPLICATION_CREDENTIALS
+    value: "/etc/credentials/{{ .Values.gcloudCredentials.kubernetesSecret }}.json"
+{{- end }}
+  - name: VERSION
+    value: "{{ .Values.image.tag }}"
+  {{ include "rehive-service.plugins" . | nindent 2 }}
+  {{- include "rehive-service.env" . | nindent 2 }}
+{{- if .Values.envFromSecret.enabled }}
+envFrom:
+  - secretRef:
+      name: {{ .Values.envFromSecret.name | default (include "rehive-service.fullname" .) }}
 {{- end }}
 {{- end -}}

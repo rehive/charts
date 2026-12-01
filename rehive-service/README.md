@@ -74,6 +74,11 @@ The following table lists the configurable parameters of the rehive-service char
 | `secretManager.mountPath` | Where the secrets are mounted as files | `/var/run/secrets/rehive` |
 | `secretManager.loaderPath` | Path of the `with-secrets` loader that wraps every command | `/opt/rehive/bin/with-secrets` |
 | `secretManager.minRdeploy` | Oldest rdeploy whose `manage`/`shell` support this setup (Deployment annotation) | `0.5.0` |
+| `deployment.strategy` | Rollout strategy of the web Deployment. Flux-deployed services should set `{type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}` (see "Deploying with Flux") | RollingUpdate, `maxUnavailable: 25%`, `maxSurge: 25%` |
+| `migrations.enabled` | Run migrations in a Helm hook Job (`pre-upgrade,post-install`) before new web pods roll out (see "Migrations") | `false` |
+| `migrations.command` | Migration command; wrapped by the `with-secrets` loader when Secret Manager is on | `["python", "manage.py", "migrate", "--noinput"]` |
+| `migrations.activeDeadlineSeconds` | Time limit for the migration Job; keep it under the deploy timeout | `240` |
+| `migrations.resources` | Resources of the migration container; empty uses `deployment.resources` | `{}` |
 | `serviceAccount.create` | Create a ServiceAccount for the pods | `true` |
 | `serviceAccount.name` | ServiceAccount name. Defaults to the release name when empty; with `create: false` and no name, pods use the namespace `default` account | `""` |
 | `vendor.name` | Name of the vendor to install the manifest. `(aws|gcp|azure)` | `gcp` |
@@ -122,17 +127,51 @@ Requirements:
 
 `secretManager` and `envFromSecret` can both be on; values from Secret Manager win. When moving a service over, turn `envFromSecret` off in the same release so a key missing from Secret Manager fails at startup instead of being filled in from the old Secret.
 
+## Deploying with Flux
+
+Flux's helm-controller runs Helm with a timeout (5 minutes in our setup), rolls back on failure, and with `spec.test.enable: true` runs `helm test` after each install and upgrade. For services deployed this way:
+
+```yaml
+deployment:
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+migrations:
+  enabled: true
+```
+
+`maxUnavailable: 0` keeps every old pod serving until a new one is ready, so a release that never becomes ready (and is rolled back) costs no capacity. The chart's default (`25%`/`25%`) is unchanged so existing releases render the same.
+
+### Migrations
+
+With `migrations.enabled`, the chart renders a Job `<release>-migrations` as a Helm hook:
+
+- `helm.sh/hook: pre-upgrade,post-install`, weight `0`, deleted before the next run and on success. A failed Job (and its pod's logs) stays until the next release.
+- `backoffLimit: 0`, `restartPolicy: Never`, `activeDeadlineSeconds: 240`. A failed or timed-out migration fails the release; on an upgrade that happens before any resource changes, so the old pods keep serving and Flux's rollback has nothing to undo.
+- The pod uses the web pod's image, ServiceAccount, node selector, tolerations, security contexts, env, envFrom, volumes and mounts (shared helpers, so they can't drift), and the command is wrapped by the `with-secrets` loader like the web command. Resources default to `deployment.resources`.
+
+Caveats:
+
+- **pre-upgrade runs against the previous release's resources.** The SecretProviderClass, the loader ConfigMap and the ServiceAccount are ordinary release resources, so on an upgrade the hook uses the versions already in the cluster. This works as long as they exist and already hold what the migration needs. It does not when the same release turns `secretManager` on (the SecretProviderClass and ConfigMap don't exist yet, so the pod never starts and the Job times out), adds a key the migration needs to `secretManager.keys` (the old SecretProviderClass doesn't mount it), or changes the ServiceAccount's Workload Identity. Ship such a change in a release with migrations that don't depend on it, then migrate in the next one.
+- **post-install runs after the release is ready.** Helm waits for the Deployment before running post-install hooks, so on a first install the web pods start against an unmigrated database, and their readiness probe must pass without migrations or the install times out before the migrations run.
+- Migrations run while the old pods are still serving, so they must be backward compatible with the running code.
+
 ## Compatibility check
 
 Before publishing, check that existing values files render the same as the last published version:
 
 ```console
 make login-gcloud
-python scripts/compat_check.py --base 1.3.0 ../*/etc/helm/*/values.yaml
+python scripts/compat_check.py --base 1.4.0 ../*/etc/helm/*/values.yaml
 ```
 
 It needs PyYAML and ignores the `helm.sh/chart` label; any other difference fails. `tests/rehive-service/secret-manager-values.yaml` exercises the Secret Manager path:
 
+`tests/rehive-service/flux-values.yaml` adds migrations and the Flux rollout strategy:
+
 ```console
 helm lint rehive-service -f tests/rehive-service/secret-manager-values.yaml
+helm lint rehive-service -f tests/rehive-service/flux-values.yaml
 ```

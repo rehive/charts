@@ -3,6 +3,19 @@
 This file documents all notable changes to Rehive Service Helm Chart. The release
 numbering uses [semantic versioning](http://semver.org).
 
+## v1.5.0 - Unreleased
+
+Backward compatible: with the new values left at their defaults, the chart renders byte-identical manifests to 1.4.0 apart from the `helm.sh/chart` label (checked against the chart's default and test values, and our services' values files).
+
+### Added
+- `migrations` (disabled by default): runs the migration command in a Job as a Helm hook (`pre-upgrade,post-install`, `backoffLimit: 0`, `activeDeadlineSeconds: 240`). The pod uses the web pod's image, ServiceAccount, scheduling, security contexts, env, envFrom, volumes and `with-secrets` loader. See the README for the pre-upgrade caveats.
+- The migration Job's name cuts the release name to 52 characters before `-migrations`, so it stays a valid name at Helm's 53-character release limit.
+- README section "Deploying with Flux", including the recommended `deployment.strategy` (`maxUnavailable: 0`, `maxSurge: 1`). The default strategy is unchanged.
+- `tests/rehive-service/flux-values.yaml`.
+
+### Changed
+- The web and worker container env/envFrom and the web image reference are built by shared helpers (`rehive-service.containerEnv`, `rehive-service.image`), also used by the migration Job. Rendered output is unchanged.
+
 ## v1.4.0 - 2026-11-12
 
 Backward compatible: with the new values left at their defaults, every existing values file renders the same manifests as 1.3.0 (checked against 167 values files with `scripts/compat_check.py`; only the `helm.sh/chart` label changes).
