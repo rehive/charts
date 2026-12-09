@@ -1,0 +1,184 @@
+{{- if .Values.releaseJob.enabled }}
+{{- $job := .Values.releaseJob }}
+{{- $tag := required "releaseJob.image.tag is required when releaseJob.enabled is true" (toString (default "" $job.image.tag)) }}
+{{- $smOn := $job.secretManager.enabled }}
+{{- $sm := include "rehive-service.releaseJob.secretManager" . | fromYaml }}
+{{- $prefix := "" }}
+{{- if $smOn }}
+{{- $prefix = include "rehive-service.releaseJob.secretManager.prefix" . }}
+{{- if not $job.command }}{{ fail "releaseJob.secretManager needs an explicit releaseJob.command (the with-secrets loader wraps it)" }}{{ end }}
+{{- end }}
+{{- $name := include "rehive-service.hookName" (dict "root" . "suffix" "release") }}
+{{- $saName := include "rehive-service.releaseJob.serviceAccountName" . }}
+{{- $automount := $job.serviceAccount.automountToken }}
+# The ServiceAccount, SecretProviderClass and loader ConfigMap are ordinary
+# release resources, not hooks, so Helm applies them before it runs the
+# post-install, post-upgrade and post-rollback hooks.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $saName }}
+  labels:
+    {{- include "rehive-service.labels" . | nindent 4 }}
+    app.kubernetes.io/component: release
+  {{- with $job.serviceAccount.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+automountServiceAccountToken: {{ $automount }}
+{{- if $smOn }}
+---
+apiVersion: secrets-store.csi.x-k8s.io/v1
+kind: SecretProviderClass
+metadata:
+  name: {{ printf "%s-secret-manager" $name }}
+  labels:
+    {{- include "rehive-service.labels" . | nindent 4 }}
+    app.kubernetes.io/component: release
+spec:
+  provider: gke
+  parameters:
+    secrets: |
+      {{- range $job.secretManager.keys }}
+      - resourceName: "projects/{{ $sm.project }}/locations/{{ $sm.location }}/secrets/{{ $prefix }}{{ . }}/versions/latest"
+        path: "{{ . }}"
+      {{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ printf "%s-with-secrets" $name }}
+  labels:
+    {{- include "rehive-service.labels" . | nindent 4 }}
+    app.kubernetes.io/component: release
+data:
+  {{ base $sm.loaderPath }}: |
+    #!/bin/sh
+    # Exports each file in the Secret Manager mount as an environment
+    # variable named after the file, then runs the given command.
+    set -eu
+    for f in {{ $sm.mountPath }}/*; do
+      [ -f "$f" ] || continue
+      export "$(basename "$f")=$(cat "$f")"
+    done
+    exec "$@"
+{{- end }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "rehive-service.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ include "rehive-service.fullname" . }}
+    app.kubernetes.io/component: release
+  annotations:
+    # Runs after the release's resources are applied (and, with --wait,
+    # ready). A failed Job fails the install, upgrade or rollback. The last
+    # run's Job and pod stay until the next run, for its logs.
+    helm.sh/hook: post-install,post-upgrade,post-rollback
+    helm.sh/hook-weight: {{ $job.hookWeight | quote }}
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: {{ $job.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ include "rehive-service.fullname" . }}
+        app.kubernetes.io/component: release
+      {{- with $job.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ $saName }}
+      automountServiceAccountToken: {{ $automount }}
+      {{- $selector := deepCopy ($job.nodeSelector | default .Values.deployment.nodeSelector | default dict) }}
+      {{- if $smOn }}
+      {{- $_ := set $selector "iam.gke.io/gke-metadata-server-enabled" "true" }}
+      {{- end }}
+      {{- with $selector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with ($job.tolerations | default .Values.deployment.tolerations) }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $job.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+      - name: release
+        image: {{ printf "%s:%s" (default .Values.image.repository $job.image.repository) $tag | quote }}
+        imagePullPolicy: {{ default .Values.image.pullPolicy $job.image.pullPolicy }}
+        {{- with $job.containerSecurityContext }}
+        securityContext:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+        {{- if $job.command }}
+        command:
+          {{- if $smOn }}
+          {{- toYaml (prepend $job.command $sm.loaderPath) | nindent 10 }}
+          {{- else }}
+          {{- toYaml $job.command | nindent 10 }}
+          {{- end }}
+        {{- end }}
+        {{- with $job.args }}
+        args:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+        env:
+          - name: VERSION
+            value: {{ $tag | quote }}
+          {{- if not (hasKey $job.env "HOME") }}
+          - name: HOME
+            value: {{ $job.homePath | quote }}
+          {{- end }}
+          {{- range $key, $value := $job.env }}
+          - name: {{ $key }}
+            value: {{ $value | toString | quote }}
+          {{- end }}
+        {{- with $job.resources }}
+        resources:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+        volumeMounts:
+          - name: tmp
+            mountPath: /tmp
+          - name: home
+            mountPath: {{ $job.homePath }}
+          {{- if $smOn }}
+          - name: secret-manager
+            mountPath: {{ $sm.mountPath }}
+            readOnly: true
+          - name: with-secrets
+            mountPath: {{ dir $sm.loaderPath }}
+            readOnly: true
+          {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: home
+          emptyDir: {}
+        {{- if $smOn }}
+        - name: secret-manager
+          csi:
+            driver: secrets-store-gke.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: {{ printf "%s-secret-manager" $name }}
+        - name: with-secrets
+          configMap:
+            name: {{ printf "%s-with-secrets" $name }}
+            defaultMode: 0555
+        {{- end }}
+      {{- $imagePullSecret := .Values.imagePullSecrets | default dict }}
+      {{- if $imagePullSecret.name }}
+      imagePullSecrets:
+      - name: {{ $imagePullSecret.name }}
+      {{- end }}
+{{- end }}

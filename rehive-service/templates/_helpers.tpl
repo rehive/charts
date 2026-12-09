@@ -243,3 +243,43 @@ envFrom:
       name: {{ .Values.envFromSecret.name | default (include "rehive-service.fullname" .) }}
 {{- end }}
 {{- end -}}
+
+{{/*
+Release Job: name of its ServiceAccount, "<fullname>-release" by default.
+*/}}
+{{- define "rehive-service.releaseJob.serviceAccountName" -}}
+{{- default (printf "%s-release" (include "rehive-service.fullname" .)) .Values.releaseJob.serviceAccount.name -}}
+{{- end -}}
+
+{{/*
+Release Job: Secret Manager settings, with the chart-wide secretManager
+values as fallbacks for project, location, mountPath and loaderPath. Returns
+YAML; use with fromYaml.
+*/}}
+{{- define "rehive-service.releaseJob.secretManager" -}}
+{{- $sm := .Values.releaseJob.secretManager -}}
+{{- $app := .Values.secretManager -}}
+project: {{ default $app.project $sm.project | quote }}
+location: {{ default $app.location $sm.location | quote }}
+mountPath: {{ default $app.mountPath $sm.mountPath | quote }}
+loaderPath: {{ default $app.loaderPath $sm.loaderPath | quote }}
+{{- end -}}
+
+{{/*
+Release Job: checks its Secret Manager values once and returns the secret
+name prefix, "<environment>--<service>--" with service defaulting to
+"<fullname>-release", unless releaseJob.secretManager.prefix overrides it.
+*/}}
+{{- define "rehive-service.releaseJob.secretManager.prefix" -}}
+{{- $sm := .Values.releaseJob.secretManager -}}
+{{- if not $sm.keys }}{{ fail "releaseJob.secretManager.keys must list at least one key" }}{{ end -}}
+{{- range $sm.keys }}
+{{- if not (regexMatch "^[A-Za-z_][A-Za-z0-9_]*$" .) }}{{ fail (printf "releaseJob.secretManager.keys: %q is not a valid environment variable name" .) }}{{ end }}
+{{- end -}}
+{{- if $sm.prefix -}}
+{{- $sm.prefix -}}
+{{- else -}}
+{{- $env := required "releaseJob.secretManager.environment is required (e.g. staging or production)" $sm.environment -}}
+{{- printf "%s--%s--" $env (default (printf "%s-release" (include "rehive-service.fullname" .)) $sm.service) -}}
+{{- end -}}
+{{- end -}}

@@ -3,6 +3,16 @@
 This file documents all notable changes to Rehive Service Helm Chart. The release
 numbering uses [semantic versioning](http://semver.org).
 
+## v1.6.0 - unreleased
+
+Backward compatible: with `releaseJob` left disabled, the chart renders byte-identical manifests to 1.5.0 apart from the `helm.sh/chart` label (checked with `helm template` against the chart's defaults, the test values files, and a values set with Secret Manager, migrations, workers, routing and plugins all on).
+
+### Added
+- `releaseJob` (disabled by default): an optional Job that runs after each install, upgrade and rollback (`post-install,post-upgrade,post-rollback` hook, weight `10`, `before-hook-creation` delete policy, `backoffLimit: 0`, `activeDeadlineSeconds: 600`), for release tasks that must happen in step with the deploy. A failed run fails the Helm operation. It has its own image tag (required), command, args, env, resources and pod annotations, and its own ServiceAccount (`<release>-release`, an ordinary release resource, token not mounted). See the README, "Release Job".
+- `releaseJob.secretManager`: the Job's own Secret Manager secrets (`<environment>--<release>-release--<KEY>` by default), with its own SecretProviderClass and `with-secrets` loader, mounted only into the Job.
+- The Job runs as non-root with no privilege escalation, all capabilities dropped, a read-only root filesystem, and emptyDirs for `/tmp` and `HOME`.
+- `tests/rehive-service/release-job-values.yaml`.
+
 ## v1.5.0 - 2026-12-01
 
 Backward compatible: with the new values left at their defaults, the chart renders byte-identical manifests to 1.4.0 apart from the `helm.sh/chart` label (checked against the chart's default and test values, and our services' values files).

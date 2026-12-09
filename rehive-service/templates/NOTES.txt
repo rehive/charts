@@ -8,6 +8,9 @@
 {{- if .Values.secretManager.enabled }}
   Secrets:   {{ len .Values.secretManager.keys }} from Secret Manager ({{ include "rehive-service.secretManager.prefix" . }}*)
 {{- end }}
+{{- if .Values.releaseJob.enabled }}
+  Release:   Job {{ include "rehive-service.hookName" (dict "root" . "suffix" "release") }} ({{ .Values.releaseJob.image.tag }}) as {{ include "rehive-service.releaseJob.serviceAccountName" . }}
+{{- end }}
 {{- if .Values.httpRoute.enabled }}
 {{- range .Values.httpRoute.hostnames }}
   Host:      https://{{ . }}
