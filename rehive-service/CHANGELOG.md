@@ -3,7 +3,7 @@
 This file documents all notable changes to Rehive Service Helm Chart. The release
 numbering uses [semantic versioning](http://semver.org).
 
-## v1.6.0 - unreleased
+## v1.6.0 - 2026-12-10
 
 Backward compatible: with `releaseJob` left disabled, the chart renders byte-identical manifests to 1.5.0 apart from the `helm.sh/chart` label (checked with `helm template` against the chart's defaults, the test values files, and a values set with Secret Manager, migrations, workers, routing and plugins all on).
 
