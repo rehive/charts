@@ -1,0 +1,43 @@
+# Exercises releaseJob with its own Secret Manager secrets alongside the web
+# pods' secretManager, migrations, workers and a node selector. Used by
+# `helm lint` / `helm template`.
+deployment:
+  replicaCount: 1
+  command: [gunicorn, config.wsgi, --bind, 0.0.0.0:8000]
+  args: null
+  nodeSelector:
+    pool: general
+  tolerations:
+  - key: pool
+    value: general
+    effect: NoSchedule
+image:
+  repository: gcr.io/example-project/example
+  tag: abc123
+env:
+  ALLOWED_HOSTS: "*"
+secretManager:
+  enabled: true
+  environment: staging
+  keys: [SECRET_KEY, SENTRY_DSN]
+migrations:
+  enabled: true
+releaseJob:
+  enabled: true
+  image:
+    repository: gcr.io/example-project/example-release
+    tag: abc123
+  command: [release-task]
+  args: [--channel, staging]
+  env:
+    LOG_LEVEL: info
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+  podAnnotations:
+    example.com/purpose: release
+  secretManager:
+    enabled: true
+    environment: staging
+    keys: [RELEASE_TOKEN]

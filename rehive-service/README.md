@@ -79,6 +79,34 @@ The following table lists the configurable parameters of the rehive-service char
 | `migrations.command` | Migration command; wrapped by the `with-secrets` loader when Secret Manager is on | `["python", "manage.py", "migrate", "--noinput"]` |
 | `migrations.activeDeadlineSeconds` | Time limit for the migration Job; keep it under the deploy timeout | `240` |
 | `migrations.resources` | Resources of the migration container; empty uses `deployment.resources` | `{}` |
+| `releaseJob.enabled` | Run an optional Job after each install, upgrade and rollback, with its own ServiceAccount and secrets (see "Release Job") | `false` |
+| `releaseJob.image.repository` | Image of the Job | `image.repository` |
+| `releaseJob.image.tag` | Image tag of the Job. Required when enabled | `""` |
+| `releaseJob.image.pullPolicy` | Image pull policy of the Job | `image.pullPolicy` |
+| `releaseJob.command` | Container command; empty uses the image's entrypoint. Required with `releaseJob.secretManager` (the loader wraps it) | `[]` |
+| `releaseJob.args` | Container args | `[]` |
+| `releaseJob.env` | Plain, non-secret environment variables, as a map. The Job also gets `VERSION` and `HOME` | `{}` |
+| `releaseJob.resources` | Resources of the Job's container | `{}` |
+| `releaseJob.podAnnotations` | Annotations on the Job's pod | `{}` |
+| `releaseJob.activeDeadlineSeconds` | Time limit for one run (no retries) | `600` |
+| `releaseJob.hookWeight` | Helm hook weight, for ordering among post-* hooks | `10` |
+| `releaseJob.homePath` | Writable emptyDir mounted as `HOME` | `/home/release` |
+| `releaseJob.nodeSelector` | Node labels for the Job's pod | `deployment.nodeSelector` |
+| `releaseJob.tolerations` | Tolerations for the Job's pod | `deployment.tolerations` |
+| `releaseJob.podSecurityContext` | Pod securityContext; the image must run as this non-root UID | `runAsNonRoot`, UID/GID/fsGroup `1000`, `RuntimeDefault` seccomp |
+| `releaseJob.containerSecurityContext` | Container securityContext | no privilege escalation, all capabilities dropped, read-only root filesystem |
+| `releaseJob.serviceAccount.name` | Name of the Job's ServiceAccount, always created by the chart | `<release>-release` |
+| `releaseJob.serviceAccount.annotations` | Annotations on the Job's ServiceAccount | `{}` |
+| `releaseJob.serviceAccount.automountToken` | Mount a Kubernetes API token in the Job's pod | `false` |
+| `releaseJob.secretManager.enabled` | Load the Job's own secrets from Google Secret Manager | `false` |
+| `releaseJob.secretManager.environment` | First part of each secret name. Required when enabled | `""` |
+| `releaseJob.secretManager.service` | Second part of each secret name | `<release>-release` |
+| `releaseJob.secretManager.prefix` | Overrides the whole `<environment>--<service>--` prefix | `""` |
+| `releaseJob.secretManager.project` | Google Cloud project holding the secrets | `secretManager.project` |
+| `releaseJob.secretManager.location` | Region of the regional secrets | `secretManager.location` |
+| `releaseJob.secretManager.mountPath` | Where the secrets are mounted as files | `secretManager.mountPath` |
+| `releaseJob.secretManager.loaderPath` | Path of the Job's `with-secrets` loader | `secretManager.loaderPath` |
+| `releaseJob.secretManager.keys` | Environment variable names to load, one secret each | `[]` |
 | `serviceAccount.create` | Create a ServiceAccount for the pods | `true` |
 | `serviceAccount.name` | ServiceAccount name. Defaults to the release name when empty; with `create: false` and no name, pods use the namespace `default` account | `""` |
 | `vendor.name` | Name of the vendor to install the manifest. `(aws|gcp|azure)` | `gcp` |
@@ -158,6 +186,39 @@ Caveats:
 - **post-install runs after the release is ready.** Helm waits for the Deployment before running post-install hooks, so on a first install the web pods start against an unmigrated database, and their readiness probe must pass without migrations or the install times out before the migrations run.
 - Migrations run while the old pods are still serving, so they must be backward compatible with the running code.
 
+## Release Job
+
+With `releaseJob.enabled`, the chart renders an optional Job `<release>-release` that runs after each install, upgrade and rollback, with its own ServiceAccount and secrets. Use it for release tasks that must happen in step with the deploy.
+
+```yaml
+releaseJob:
+  enabled: true
+  image:
+    repository: example/release-task   # defaults to image.repository
+    tag: "1.2.3"                       # required
+  command: [release-task]
+  args: [--environment, staging]
+  secretManager:
+    enabled: true
+    environment: staging
+    keys: [RELEASE_TOKEN]
+```
+
+How it runs:
+
+- `helm.sh/hook: post-install,post-upgrade,post-rollback`, weight `10` (after the migrations hook on install). Helm runs it once the release's resources are applied and, with `--wait`, ready.
+- `backoffLimit: 0`, `restartPolicy: Never`, `activeDeadlineSeconds: 600`. A failed or timed-out run fails the Helm operation, so `--atomic` or Flux remediation rolls the release back. Helm also stops waiting at its own timeout (Flux: `spec.timeout`), which fails the release the same way, so keep the task well under it.
+- `helm.sh/hook-delete-policy: before-hook-creation`: the last run's Job and pod stay until the next run, so its logs can be read. A post-rollback run replaces the Job of the upgrade that failed.
+- On a rollback, Helm runs the hooks of the revision it rolls back to, so the Job runs with that revision's image tag and settings, and does not run at all if that revision had it off.
+
+Isolation from the web and worker pods:
+
+- It runs as its own ServiceAccount, `<release>-release` by default. The ServiceAccount, and the SecretProviderClass and loader ConfigMap below, are ordinary release resources, not hooks, so they exist before the post-* hooks run on install, upgrade and rollback. The token is not mounted in the pod unless `releaseJob.serviceAccount.automountToken` is on; Workload Identity and the Secret Manager add-on don't need it.
+- It gets none of the web pods' env, envFrom, plugin variables, credentials or Secret Manager volumes, only `VERSION` (the Job's image tag), `HOME` and `releaseJob.env`.
+- With `releaseJob.secretManager.enabled` it gets its own `SecretProviderClass` (`<release>-release-secret-manager`) and `with-secrets` loader ConfigMap (`<release>-release-with-secrets`), mounted only into the Job and working as described in "Secrets from Google Secret Manager". Secrets are named `<environment>--<release>-release--<KEY>` by default, so they don't share the web pods' `<environment>--<release>--` prefix. Grant `roles/secretmanager.secretAccessor` on them to the Job's ServiceAccount principal (`.../subject/ns/<namespace>/sa/<release>-release`) only; that grant is what keeps the web pods from reading them.
+
+Security: by default the pod runs as non-root UID/GID 1000 with the `RuntimeDefault` seccomp profile, without privilege escalation, with all capabilities dropped and a read-only root filesystem. `/tmp` and `HOME` (`releaseJob.homePath`) are emptyDirs. The image must run as a non-root user; change `releaseJob.podSecurityContext.runAsUser` (or set it to `null` to use the image's numeric `USER`) if it isn't 1000.
+
 ## Compatibility check
 
 Before publishing, check that existing values files render the same as the last published version:
@@ -169,9 +230,10 @@ python scripts/compat_check.py --base 1.4.0 ../*/etc/helm/*/values.yaml
 
 It needs PyYAML and ignores the `helm.sh/chart` label; any other difference fails. `tests/rehive-service/secret-manager-values.yaml` exercises the Secret Manager path:
 
-`tests/rehive-service/flux-values.yaml` adds migrations and the Flux rollout strategy:
+`tests/rehive-service/flux-values.yaml` adds migrations and the Flux rollout strategy, and `tests/rehive-service/release-job-values.yaml` the release Job with its own secrets:
 
 ```console
 helm lint rehive-service -f tests/rehive-service/secret-manager-values.yaml
 helm lint rehive-service -f tests/rehive-service/flux-values.yaml
+helm lint rehive-service -f tests/rehive-service/release-job-values.yaml
 ```

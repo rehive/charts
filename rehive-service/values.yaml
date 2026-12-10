@@ -103,6 +103,86 @@ migrations:
   # Defaults to deployment.resources when empty.
   resources: {}
 
+# An optional Job that runs after each install, upgrade and rollback, with its
+# own ServiceAccount and secrets, for release tasks that must happen in step
+# with the deploy. It is a Helm hook (post-install, post-upgrade,
+# post-rollback): it runs once the release's resources are applied (and ready,
+# with --wait), and a failed or timed-out run fails the Helm operation, so
+# Helm --atomic or Flux rolls the release back. It does not share the web
+# pods' ServiceAccount, env, envFrom or secrets. See the README, "Release Job".
+releaseJob:
+  enabled: false
+  image:
+    # Defaults to image.repository.
+    repository: ""
+    # Required when enabled; rendering fails if it is empty.
+    tag: ""
+    # Defaults to image.pullPolicy.
+    pullPolicy: ""
+  # Container command and args. Empty command uses the image's entrypoint;
+  # with releaseJob.secretManager on, command is required (the loader wraps it).
+  command: []
+  args: []
+  # Plain, non-secret environment variables, e.g. {LOG_LEVEL: info}. The Job
+  # also gets VERSION (the image tag) and HOME (homePath, unless set here).
+  env: {}
+  resources: {}
+  podAnnotations: {}
+  # Time limit for one run. Keep it under the deploy timeout. No retries
+  # (backoffLimit: 0).
+  activeDeadlineSeconds: 600
+  # Order among post-* hooks; migrations use weight 0 on post-install.
+  hookWeight: 10
+  # Writable emptyDir used as HOME (the root filesystem is read-only). /tmp
+  # is an emptyDir too.
+  homePath: /home/release
+  # Default to deployment.nodeSelector and deployment.tolerations when empty.
+  nodeSelector: {}
+  tolerations: []
+  # The image must run as this non-root user (numeric UID).
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    fsGroup: 1000
+    seccompProfile:
+      type: RuntimeDefault
+  containerSecurityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: [ALL]
+  # The Job's own ServiceAccount, always created by the chart as an ordinary
+  # release resource (not a hook). Use annotations for Workload Identity
+  # bindings that only the Job should have.
+  serviceAccount:
+    # Defaults to "<release>-release".
+    name: ""
+    annotations: {}
+    # GKE Workload Identity and the Secret Manager add-on don't need the
+    # token mounted in the pod; turn on only if the task calls the
+    # Kubernetes API.
+    automountToken: false
+  # The Job's own Google Secret Manager secrets, named
+  # <environment>--<service>--<KEY> like secretManager's, mounted and
+  # exported by a with-secrets loader in the Job only. Grant
+  # roles/secretmanager.secretAccessor on them to the Job's ServiceAccount
+  # principal, not the web pods'.
+  secretManager:
+    enabled: false
+    environment: ""
+    # Defaults to "<release>-release", so its secrets don't share the web
+    # pods' "<environment>--<release>--" prefix.
+    service: ""
+    # Overrides the whole "<environment>--<service>--" prefix.
+    prefix: ""
+    # Default to the secretManager values of the same name when empty.
+    project: ""
+    location: ""
+    mountPath: ""
+    loaderPath: ""
+    keys: []
+
 vendor:
   name: gcp
   # for azure install use
