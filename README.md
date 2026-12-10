@@ -28,11 +28,12 @@ git add -i
 git commit -av
 git push origin master
 ```
-Now let's also push to Google Artifact Registry (Later we can stop publishing to GitHub pages)
+Now let's also push to Google Artifact Registry (Later we can stop publishing to GitHub pages).
+Under certificate-based access the registry refuses a local `helm registry login`, so the push
+runs in Cloud Build (`scripts/cloudbuild-helm-push.yaml`):
 
 ```console
-gcloud auth print-access-token | helm registry login -u oauth2accesstoken --password-stdin https://europe-west4-docker.pkg.dev
-helm push docs/rehive-service-1.1.0.tgz oci://europe-west4-docker.pkg.dev/rehive-services/rehive-helm-charts
+make push-gcloud CHART_NAME=rehive-service
 ```
 
 To add this repository, run `helm repo add rehive

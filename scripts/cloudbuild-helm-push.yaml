@@ -1,0 +1,21 @@
+# Pushes one packaged chart to Artifact Registry from Cloud Build, as the Cloud Build service
+# account. Under certificate-based access the registry refuses a laptop's gcloud token (helm
+# can't present the device certificate), but `gcloud builds submit` itself works.
+# `make push-gcloud` submits docs/ with an ignore file that lets only that chart's .tgz through.
+steps:
+  - id: token
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim@sha256:a2d4af25da95075c99d5fcd5fc71d99146d9982a0087a7e45fbe66160be743db
+    entrypoint: bash
+    args: [-c, gcloud auth print-access-token > /workspace/.token]
+  - id: push
+    name: alpine/helm:3.21.2@sha256:d3e563902595dbfa058aa820d516557d12fcbace1332027a6e513632e2c08539
+    entrypoint: sh
+    args:
+      - -c
+      - >-
+        helm registry login -u oauth2accesstoken --password-stdin https://${_REGION}-docker.pkg.dev < /workspace/.token
+        && helm push /workspace/${_CHART} oci://${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}
+substitutions:
+  _CHART: ''
+  _REGION: europe-west4
+  _REPOSITORY: rehive-helm-charts

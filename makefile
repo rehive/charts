@@ -24,13 +24,15 @@ move-chart:
 update-index:
 	helm repo index docs --url https://rehive.github.io/charts
 
-.PHONY: login-gcloud
-login-gcloud:
-	gcloud auth print-access-token | helm registry login -u oauth2accesstoken --password-stdin https://$(GCP_REGION)-docker.pkg.dev
-
+# Through Cloud Build: under certificate-based access the registry refuses a local helm login
+# (scripts/cloudbuild-helm-push.yaml). docs/.push.gcloudignore (generated, gitignored) uploads
+# only this chart's .tgz.
 .PHONY: push-gcloud
 push-gcloud:
-	helm push docs/$(CHART_NAME)-$(CHART_VERSION).tgz oci://$(GCP_REGION)-docker.pkg.dev/$(GCP_PROJECT_ID)/$(GCP_REPOSITORY)
+	printf '*\n!$(CHART_NAME)-$(CHART_VERSION).tgz\n' > docs/.push.gcloudignore
+	gcloud builds submit docs --project=$(GCP_PROJECT_ID) --config=scripts/cloudbuild-helm-push.yaml \
+	  --ignore-file=.push.gcloudignore \
+	  --substitutions=_CHART=$(CHART_NAME)-$(CHART_VERSION).tgz,_REGION=$(GCP_REGION),_REPOSITORY=$(GCP_REPOSITORY)
 
 .PHONY: publish
-publish: package-chart move-chart update-index login-gcloud push-gcloud
+publish: package-chart move-chart update-index push-gcloud
