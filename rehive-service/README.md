@@ -143,7 +143,7 @@ $ helm install --name service-example -f values.yaml rehive/rehive-service
 With `secretManager.enabled`, each key in `secretManager.keys` is read from its own regional secret, `projects/<project>/locations/<location>/secrets/<environment>--<service>--<KEY>/versions/latest`, for example `staging--rehive-resources--SECRET_KEY`. No Kubernetes Secret is involved.
 
 1. A `SecretProviderClass` lists the secrets, and the GKE Secret Manager add-on mounts each one as a file named after its key.
-2. Every web and worker command is prefixed with the `with-secrets` loader (a ConfigMap script). It exports each file as an environment variable, then `exec`s the command. Values are read once, at startup: restart the pods after changing a secret.
+2. Every web and worker command is prefixed with the `with-secrets` loader (a ConfigMap script). It exports each file as an environment variable, then `exec`s the command. Values are read once, at startup: restart the pods after changing the value of a secret. Adding a key to `secretManager.keys` needs no restart (see "Changing the list of keys").
 3. The pods authenticate as the chart's ServiceAccount through Workload Identity, and are scheduled on nodes with the GKE metadata server.
 
 Requirements:
@@ -154,6 +154,25 @@ Requirements:
 - One-off commands need the loader too: `kubectl exec deploy/<name> -- /opt/rehive/bin/with-secrets python manage.py ...`. `rdeploy manage` and `rdeploy shell` from 0.5.0 handle this from the Deployment's `rehive.com/entrypoint` annotation.
 
 `secretManager` and `envFromSecret` can both be on; values from Secret Manager win. When moving a service over, turn `envFromSecret` off in the same release so a key missing from Secret Manager fails at startup instead of being filled in from the old Secret.
+
+### Changing the list of keys
+
+A pod either gets every key in its release or does not start. The `SecretProviderClass` the pods mount is named `<release>-secret-manager-<hash>`, and the hash changes with the project, location, prefix or keys. A new pod can therefore never mount an older list.
+
+- **Before the rollout**, a `pre-install,pre-upgrade,pre-rollback` hook creates the class, so the migration Job and the new pods find it. If it is missing, the pod stays in `ContainerCreating` and the kubelet retries the mount.
+- **During the rollout**, the previous class stays in place, so an old pod that is rescheduled can still mount it.
+- **After a successful upgrade**, a `post-upgrade` hook deletes the classes of earlier revisions. After a failed one they stay until the next upgrade that succeeds. `helm rollback` creates the class of the revision it returns to.
+- **On uninstall**, a `post-delete` hook deletes the current class. A class left by a failed upgrade, or by a release that has since turned `secretManager` off, stays behind. It holds secret names, never values.
+
+Things to know:
+
+- Use `--wait` or `--atomic` (Flux waits by default). Without them, Helm deletes the previous class as soon as the new manifests are applied, and an old pod rescheduled after that cannot start.
+- Don't use `--no-hooks`: the class would not be created.
+- During a rollback, the class of the revision being left is not deleted, so its pods keep working until they are replaced.
+- Finding the old classes uses Helm's `lookup`, so whoever deploys needs permission to list `secretproviderclasses`. `helm template` has no cluster to look in and does not render those deletions.
+- Hook objects are listed by `helm get hooks`, not `helm get manifest`.
+- The chart also renders `<release>-secret-manager`, with the same list and no hash. Its pods don't mount that one; it is there for revisions made with chart 1.6.0 or older. Don't use it in new manifests: it can change after the pods that mount it have started.
+- The loader ConfigMap has a fixed name. Helm applies it before the Deployments, so new pods always get the right one, but an old pod rescheduled during a release that changes `mountPath` or `loaderPath` gets the new script and may not find its secrets. Change those two only when needed, in a release of their own.
 
 ## Deploying with Flux
 
@@ -182,7 +201,7 @@ With `migrations.enabled`, the chart renders a Job `<release>-migrations` as a H
 
 Caveats:
 
-- **pre-upgrade runs against the previous release's resources.** The SecretProviderClass, the loader ConfigMap and the ServiceAccount are ordinary release resources, so on an upgrade the hook uses the versions already in the cluster. This works as long as they exist and already hold what the migration needs. It does not when the same release turns `secretManager` on (the SecretProviderClass and ConfigMap don't exist yet, so the pod never starts and the Job times out), adds a key the migration needs to `secretManager.keys` (the old SecretProviderClass doesn't mount it), or changes the ServiceAccount's Workload Identity. Ship such a change in a release with migrations that don't depend on it, then migrate in the next one.
+- **pre-upgrade runs against the previous release's resources.** The loader ConfigMap and the ServiceAccount are ordinary release resources, so on an upgrade the hook uses the versions already in the cluster. The SecretProviderClass is not: it is created before the migration Job, so a key added in the same release is there. It does not work when the same release turns `secretManager` on (the ConfigMap doesn't exist yet, so the pod never starts and the Job times out), changes `secretManager.mountPath` or `loaderPath` (the old script doesn't match), or changes the ServiceAccount's Workload Identity. Ship such a change in a release with migrations that don't depend on it, then migrate in the next one.
 - **post-install runs after the release is ready.** Helm waits for the Deployment before running post-install hooks, so on a first install the web pods start against an unmigrated database, and their readiness probe must pass without migrations or the install times out before the migrations run.
 - Migrations run while the old pods are still serving, so they must be backward compatible with the running code.
 
@@ -215,7 +234,7 @@ Isolation from the web and worker pods:
 
 - It runs as its own ServiceAccount, `<release>-release` by default. The ServiceAccount, and the SecretProviderClass and loader ConfigMap below, are ordinary release resources, not hooks, so they exist before the post-* hooks run on install, upgrade and rollback. The token is not mounted in the pod unless `releaseJob.serviceAccount.automountToken` is on; Workload Identity and the Secret Manager add-on don't need it.
 - It gets none of the web pods' env, envFrom, plugin variables, credentials or Secret Manager volumes, only `VERSION` (the Job's image tag), `HOME` and `releaseJob.env`.
-- With `releaseJob.secretManager.enabled` it gets its own `SecretProviderClass` (`<release>-release-secret-manager`) and `with-secrets` loader ConfigMap (`<release>-release-with-secrets`), mounted only into the Job and working as described in "Secrets from Google Secret Manager". Secrets are named `<environment>--<release>-release--<KEY>` by default, so they don't share the web pods' `<environment>--<release>--` prefix. Grant `roles/secretmanager.secretAccessor` on them to the Job's ServiceAccount principal (`.../subject/ns/<namespace>/sa/<release>-release`) only; that grant is what keeps the web pods from reading them.
+- With `releaseJob.secretManager.enabled` it gets its own `SecretProviderClass` (`<release>-release-secret-manager`) and `with-secrets` loader ConfigMap (`<release>-release-with-secrets`). The class name has no hash: the Job only starts after Helm has applied the class. Both are mounted only into the Job and work as described in "Secrets from Google Secret Manager". Secrets are named `<environment>--<release>-release--<KEY>` by default, so they don't share the web pods' `<environment>--<release>--` prefix. Grant `roles/secretmanager.secretAccessor` on them to the Job's ServiceAccount principal (`.../subject/ns/<namespace>/sa/<release>-release`) only; that grant is what keeps the web pods from reading them.
 
 Security: by default the pod runs as non-root UID/GID 1000 with the `RuntimeDefault` seccomp profile, without privilege escalation, with all capabilities dropped and a read-only root filesystem. `/tmp` and `HOME` (`releaseJob.homePath`) are emptyDirs. The image must run as a non-root user; change `releaseJob.podSecurityContext.runAsUser` (or set it to `null` to use the image's numeric `USER`) if it isn't 1000.
 
@@ -236,4 +255,10 @@ It needs PyYAML and ignores the `helm.sh/chart` label; any other difference fail
 helm lint rehive-service -f tests/rehive-service/secret-manager-values.yaml
 helm lint rehive-service -f tests/rehive-service/flux-values.yaml
 helm lint rehive-service -f tests/rehive-service/release-job-values.yaml
+```
+
+`tests/rehive-service/test_secret_manager.py` lints the chart with each of these files and checks the `SecretProviderClass` names and hooks (needs pytest and PyYAML):
+
+```console
+pytest tests/rehive-service
 ```

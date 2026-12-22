@@ -3,6 +3,22 @@
 This file documents all notable changes to Rehive Service Helm Chart. The release
 numbering uses [semantic versioning](http://semver.org).
 
+## v1.7.0 - 2026-12-22
+
+With `secretManager` off, the chart renders the same manifests as 1.6.0 apart from the `helm.sh/chart` label and a comment in the migration Job (checked with `helm template` against the default and test values). With it on, the pods mount a new `SecretProviderClass`; no values need to change.
+
+### Fixed
+- A release that adds a key to `secretManager.keys` could start pods without it, because Helm applied the changed `SecretProviderClass` after the Deployments. The pods now either get every key in the release or do not start, so no restart is needed after adding a key. Changing the value of an existing key still needs one.
+- The migration Job gets a key added in the same release (it used the previous release's list before).
+
+### Changed
+- The `SecretProviderClass` the pods mount is now named `<release>-secret-manager-<hash>`, where the hash covers its spec (project, location, prefix and keys). It is a Helm hook (`pre-install,pre-upgrade,pre-rollback`, weight `-10`), so it exists before the migration Job and the new pods, and the previous one stays until the upgrade succeeds. Old ones are deleted by a `post-upgrade` hook, the current one by a `post-delete` hook.
+- `<release>-secret-manager` is still rendered as an ordinary resource with the same list, but the chart's pods no longer mount it. It keeps upgrades from, and rollbacks to, chart 1.6.0 and older safe.
+- `helm upgrade --no-hooks` and `helm rollback --no-hooks` no longer work for a release with `secretManager` on: the pods would wait for a class that is never created.
+
+### Added
+- `tests/rehive-service/test_secret_manager.py`.
+
 ## v1.6.0 - 2026-12-10
 
 Backward compatible: with `releaseJob` left disabled, the chart renders byte-identical manifests to 1.5.0 apart from the `helm.sh/chart` label (checked with `helm template` against the chart's defaults, the test values files, and a values set with Secret Manager, migrations, workers, routing and plugins all on).
