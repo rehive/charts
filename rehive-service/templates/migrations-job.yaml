@@ -11,8 +11,9 @@ metadata:
     app.kubernetes.io/component: migrations
   annotations:
     # pre-upgrade runs before the release's resources change. post-install,
-    # not pre-install: on a first install the SecretProviderClass, loader
-    # ConfigMap and ServiceAccount don't exist until the release creates them.
+    # not pre-install: on a first install the loader ConfigMap and
+    # ServiceAccount don't exist until the release creates them. The
+    # SecretProviderClass is a hook with a lower weight, so it exists by then.
     helm.sh/hook: pre-upgrade,post-install
     helm.sh/hook-weight: "0"
     helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded

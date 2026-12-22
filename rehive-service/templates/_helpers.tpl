@@ -128,7 +128,33 @@ Secret Manager: checks the values once and returns the secret name prefix,
 {{- end -}}
 {{- end -}}
 
+{{/*
+Spec of the web, worker and migration pods' SecretProviderClass.
+*/}}
+{{- define "rehive-service.secretManager.classSpec" -}}
+{{- $sm := .Values.secretManager -}}
+{{- $prefix := include "rehive-service.secretManager.prefix" . -}}
+provider: gke
+parameters:
+  secrets: |
+    {{- range $sm.keys }}
+    - resourceName: "projects/{{ $sm.project }}/locations/{{ $sm.location }}/secrets/{{ $prefix }}{{ . }}/versions/latest"
+      path: "{{ . }}"
+    {{- end }}
+{{- end -}}
+
+{{/*
+Name of the SecretProviderClass the pods mount. It ends in a hash of the
+spec, so a pod can only mount the exact list of keys it was released with:
+until that class exists the mount fails, the kubelet retries it, and the
+container does not start. At most 77 characters (Helm caps release names at
+53); the limit for this kind is 253.
+*/}}
 {{- define "rehive-service.secretManager.className" -}}
+{{- printf "%s-%s" (include "rehive-service.secretManager.stableClassName" .) (include "rehive-service.secretManager.classSpec" . | sha256sum | trunc 8) -}}
+{{- end -}}
+
+{{- define "rehive-service.secretManager.stableClassName" -}}
 {{- printf "%s-secret-manager" (include "rehive-service.fullname" .) -}}
 {{- end -}}
 
